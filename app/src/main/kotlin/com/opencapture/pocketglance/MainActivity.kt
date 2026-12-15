@@ -188,7 +188,6 @@ private fun GlanceRoot(
     val route = backStack?.destination?.route
     var rotationOverride by rememberSaveable { mutableStateOf<PictureRotation?>(null) }
     var locationHint by remember { mutableStateOf<String?>(null) }
-    var startupConnectAttempted by rememberSaveable { mutableStateOf(false) }
     val automaticRotation = MonitorLayout.autoPictureRotation(connection.cameraVertical, connection.cameraPoseRotation)
     val pictureRotation = rotationOverride ?: automaticRotation
     fun cyclePictureRotation() {
@@ -217,7 +216,6 @@ private fun GlanceRoot(
     val usePortraitFallback = wantsPortrait && display.landscape && portraitFallback
     var showLutPicker by rememberSaveable { mutableStateOf(false) }
     var exportNote by remember { mutableStateOf<String?>(null) }
-    val computerHint = remember(context) { GlanceLog.computerAccessHint(context) }
     fun exportDiagnostics() {
         runCatching {
             val file = GlanceLog.exportBundle(context)
@@ -326,17 +324,6 @@ private fun GlanceRoot(
         if (discovery.granted && pendingWireless) {
             pendingWireless = false
             startWireless()
-        }
-    }
-
-    // 冷启动按设置偏好自动发起一次连接（有线仍需用户确认 USB／权限，这里只触发无线）。
-    LaunchedEffect(Unit) {
-        if (startupConnectAttempted) return@LaunchedEffect
-        startupConnectAttempted = true
-        delay(400)
-        when (model.resolveStartupConnectionMode()) {
-            ConnectionMode.Wireless -> startWireless()
-            ConnectionMode.Wired -> Unit // 有线依赖 USB 意图，冷启动不盲连
         }
     }
 
@@ -581,7 +568,6 @@ private fun GlanceRoot(
                     onExportLogs = ::exportDiagnostics,
                     onSyncLogsForComputer = ::syncDiagnosticsForComputer,
                     exportNote = exportNote,
-                    computerHint = computerHint,
                 )
             }
             composable(Routes.Logs) {

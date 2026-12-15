@@ -172,7 +172,7 @@ class WirelessSoftApTransport(
             current.noteMonitorReturned()
             if (pendingSurface?.isValid == true) current.restoreMonitorPictureIfNeeded()
             current.resumeLiveForMonitor("app foreground")
-            if (_state.value.phase == ConnectionPhase.Failed) {
+            if (_state.value.phase == ConnectionPhase.Failed && !warmRetriesExhausted) {
                 cameraTarget?.let(::scheduleWarmRetry)
             }
         }
@@ -359,7 +359,22 @@ class WirelessSoftApTransport(
                 ) { picture, phase, found, chrome, recovery ->
                     SessionState(picture, phase, found, chrome, recovery)
                 }.collectLatest { (picture, phase, found, chrome, recovery) ->
-                    val next = mapState(phase, picture.ready, found, chrome, recovery, picture.raster, picture.rotation)
+                    val mapped = mapState(phase, picture.ready, found, chrome, recovery, picture.raster, picture.rotation)
+                    // 暖重连倒计时期间旧会话仍可能报 FAILED：保住 Connecting 文案，避免 Failed↔Connecting 闪烁。
+                    val next =
+                        if (warmRetryJob?.isActive == true && phase == DjiPhase.FAILED) {
+                            mapped.copy(
+                                phase = ConnectionPhase.Connecting,
+                                message =
+                                    _state.value.message.ifBlank {
+                                        "连接未完成，即将自动重试（$warmRetryAttempt/$MAX_WARM_RETRIES）…"
+                                    },
+                                pocketState = PocketState.Discovering,
+                                canManualRetry = false,
+                            )
+                        } else {
+                            mapped
+                        }
                     if (_state.value.pocketState != next.pocketState) {
                         Log.d(TAG, "camera phase=$phase state=${next.pocketState}")
                         GlanceLog.i("wireless", "phase=$phase state=${next.pocketState} ready=${picture.ready}")

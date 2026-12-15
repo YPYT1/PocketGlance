@@ -92,8 +92,12 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
                     emptyList()
                 }
             }
+            val imported =
+                prefs.importedLutEntries.first().map { (id, name) ->
+                    PreviewLut(id = id, name = name)
+                }
             _previewLuts.value = _previewLuts.value.copy(
-                entries = builtIns + _previewLuts.value.entries.filterNot { it.isBuiltIn },
+                entries = builtIns + imported,
                 loadingCatalog = false,
                 catalogUnavailable = builtIns.isEmpty(),
             )
@@ -166,18 +170,23 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
                     errors++
                 }
             }
-            _previewLuts.value = _previewLuts.value.copy(entries = _previewLuts.value.entries + accepted, importing = false,
+            val merged = _previewLuts.value.entries + accepted
+            _previewLuts.value = _previewLuts.value.copy(
+                entries = merged,
+                importing = false,
                 message = when {
                     errors > 0 -> "已添加 ${accepted.size} 个，跳过 $errors 个。请选择 3D .cube 文件。"
                     accepted.isEmpty() -> "所选文件已导入。"
                     else -> "已导入 ${accepted.size} 个。请选择一个 LUT 预览。"
-                })
+                },
+            )
+            if (accepted.isNotEmpty()) {
+                prefs.setImportedLuts(
+                    merged.filterNot { it.isBuiltIn }.map { it.id to it.name },
+                )
+            }
         }
     }
-
-    /** 冷启动读 DataStore 偏好，决定优先尝试的连接方式。 */
-    suspend fun resolveStartupConnectionMode(): ConnectionMode =
-        prefs.resolveStartupMode(prefs.startupPreference.first(), prefs.lastMode.first())
 
     private var transport: ConnectionTransport? = null
     internal val gallery = GlanceGallery(viewModelScope) { (transport as? WirelessSoftApTransport)?.galleryService() }

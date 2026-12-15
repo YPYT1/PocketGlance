@@ -17,10 +17,28 @@ class GlancePrefs(private val context: Context) {
     private val lastCameraIdKey = stringPreferencesKey("last_camera_id")
     private val monitorOrientationKey = stringPreferencesKey("monitor_orientation")
     private val favoriteLutsKey = stringSetPreferencesKey("favorite_lut_ids")
+    private val importedLutsKey = stringSetPreferencesKey("imported_lut_entries")
     private val galleryTagPrefix = "gallery_tags:"
 
     val favoriteLutIds: Flow<Set<String>> =
         context.glanceDataStore.data.map { prefs -> prefs[favoriteLutsKey].orEmpty() }
+
+    /** 自定义 LUT：每项 `uri\tname`，跨进程恢复列表（需 persistable URI 授权）。 */
+    val importedLutEntries: Flow<List<Pair<String, String>>> =
+        context.glanceDataStore.data.map { prefs ->
+            prefs[importedLutsKey].orEmpty().mapNotNull { raw ->
+                val sep = raw.indexOf('\t')
+                if (sep <= 0 || sep >= raw.lastIndex) null
+                else raw.substring(0, sep) to raw.substring(sep + 1)
+            }
+        }
+
+    suspend fun setImportedLuts(entries: List<Pair<String, String>>) {
+        context.glanceDataStore.edit { preferences ->
+            preferences[importedLutsKey] =
+                entries.map { (id, name) -> "$id\t$name" }.toSet()
+        }
+    }
 
     suspend fun setFavoriteLut(id: String, favorite: Boolean) {
         context.glanceDataStore.edit { preferences ->

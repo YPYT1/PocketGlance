@@ -123,15 +123,21 @@ fun MonitorScreen(
         connection.phase == ConnectionPhase.Live &&
             (startingFeed || !connection.pictureReady)
 
+    // 仅在横屏且 HUD 已收起时拦截轻点以重新显示；HUD 可见时不挂 pointerInput，
+    // 让底下 LiveFeedHost 的对焦层能收到点击。
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
-                .pointerInput(portrait, chromeVisible) {
-                    detectTapGestures {
-                        if (!portrait) chromeVisible = !chromeVisible
-                    }
-                },
+                .then(
+                    if (!portrait && !chromeVisible) {
+                        Modifier.pointerInput(Unit) {
+                            detectTapGestures { chromeVisible = true }
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
     ) {
         if (coverFeed) {
             Box(

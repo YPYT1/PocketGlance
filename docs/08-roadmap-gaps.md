@@ -21,7 +21,7 @@
 | 项 | 现状 | 建议方向 |
 | --- | --- | --- |
 | 有线 UVC 兼容性 | Camera2 HAL 是 OEM 可选，当前无 Android 平板实机验证 | 在目标平板接入 Pocket UVC 模式实测权限、cameraId、Surface 帧与拔线清理 |
-| 冷启动自动连接 | 已接线：冷启动按偏好自动尝试无线 | 有线仍依赖 USB 意图，不盲连 |
+| 冷启动自动连接 | 刻意不做：须点首页「无线／有线」才连接 | 保持手动门控 |
 | 延时「息屏」等未证实字段 | `lapseScreenOff` 已预留，无 wire 证据 | 实机切模式看 `chrome mode=` / `unknown subscribe key=` 日志后再解码 |
 
 ## 明确不做（当前产品范围）

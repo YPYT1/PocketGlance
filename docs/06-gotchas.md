@@ -95,9 +95,9 @@ API&lt;31 还可能需要系统「定位服务」开着，否则 BLE 扫不到�
 
 ---
 
-## G10 · 冷启动会按偏好自动连无线
+## G10 · 冷启动不自动连接
 
-`MainActivity` 冷启动调用 `resolveStartupConnectionMode()`；无线走与手动相同的权限／蓝牙／通知门控。有线不盲连（需 USB／CAMERA）。设置文案须与此一致。
+偏好可存（`resolveStartupMode`），但 **打开应用不会自动 connect**；须用户点「无线连接／有线连接」。勿再接冷启动自动连。
 
 ---
 
@@ -121,7 +121,7 @@ Face AF、快门角、ISO hop 全关。不要从 OpenPocketCine 整段粘贴 Hos
 
 ## G14 · 同模式重复 connect
 
-`GlanceModel.connect`：若已是同 mode 且 Connecting/Live，只 `attachSurface`，不断开重扫。改连接逻辑时保留此短路，避免监视中误触发全量重连。
+`GlanceModel.connect`：若已是同 mode 且 **Live**，只 `attachSurface`，不断开重扫。Connecting（含暖重连等待）允许用户再点「无线」强制重开。改连接逻辑时保留 Live 短路，避免监视中误触发全量重连。
 
 ---
 

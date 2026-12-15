@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.opencapture.pocketglance.BuildConfig
 import com.opencapture.pocketglance.connection.StartupPreference
 import com.opencapture.pocketglance.monitor.MonitorOrientation
 import com.opencapture.pocketglance.update.AppUpdate
@@ -54,7 +53,6 @@ fun SettingsScreen(
     onExportLogs: () -> Unit,
     onSyncLogsForComputer: () -> Unit,
     exportNote: String? = null,
-    computerHint: String? = null,
 ) {
     Box(Modifier.fillMaxSize().background(GlanceColors.canvas), contentAlignment = Alignment.TopCenter) {
         Column(
@@ -81,7 +79,6 @@ fun SettingsScreen(
                 onExportLogs = onExportLogs,
                 onSyncLogsForComputer = onSyncLogsForComputer,
                 exportNote = exportNote,
-                computerHint = computerHint,
             )
         }
     }
@@ -104,7 +101,6 @@ fun SettingsContent(
     onExportLogs: () -> Unit = {},
     onSyncLogsForComputer: () -> Unit = {},
     exportNote: String? = null,
-    computerHint: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -136,7 +132,7 @@ fun SettingsContent(
         ) {
             Text("默认连接方式", style = MaterialTheme.typography.titleLarge)
             Text(
-                "下次打开应用时自动尝试该方式（有线需再插 USB／授权；可随时在首页改连）",
+                "首页点连接时优先使用的方式（不会在打开应用时自动连接）",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -173,23 +169,12 @@ fun SettingsContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("诊断日志", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "连接与监视过程会自动写入应用内日志。出问题后可在此查看、导出，或把设备连到电脑用 adb 直接读取。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                LogActionRow(title = "查看日志", detail = "在应用内浏览最近记录", onClick = onViewLogs)
-                LogActionRow(title = "清除日志", detail = "清空缓冲与本地文件", onClick = onClearLogs)
-                LogActionRow(title = "导出／分享", detail = "打包后通过系统分享发出", onClick = onExportLogs)
-                LogActionRow(
-                    title = "同步供电脑读取",
-                    detail = "写入 USB／adb 可拉取的外部目录",
-                    onClick = onSyncLogsForComputer,
-                )
+                LogActionRow(title = "查看日志", onClick = onViewLogs)
+                LogActionRow(title = "清除日志", onClick = onClearLogs)
+                LogActionRow(title = "导出／分享", onClick = onExportLogs)
+                LogActionRow(title = "同步供电脑读取", onClick = onSyncLogsForComputer)
                 if (!exportNote.isNullOrBlank()) {
                     Text(exportNote, style = MaterialTheme.typography.bodyMedium)
-                }
-                if (!computerHint.isNullOrBlank()) {
-                    Text(computerHint, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -218,13 +203,8 @@ private fun AboutAndUpdateSection() {
     ) {
         Text("关于", style = MaterialTheme.typography.titleLarge)
         Text(AppUpdate.displayVersion(), style = MaterialTheme.typography.bodyLarge)
-        Text(
-            "包名 ${BuildConfig.APPLICATION_ID}\n发布后可从 GitHub Release 在线检查并安装更新。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
         LogActionRow(
             title = if (busy) "正在检查…" else "检查更新",
-            detail = "读取 GitHub 最新 Release，有新版本则下载安装",
             onClick = {
                 if (busy) return@LogActionRow
                 busy = true
@@ -267,7 +247,7 @@ private fun AboutAndUpdateSection() {
 }
 
 @Composable
-private fun LogActionRow(title: String, detail: String, onClick: () -> Unit) {
+private fun LogActionRow(title: String, onClick: () -> Unit) {
     Column(
         modifier =
             Modifier
@@ -277,10 +257,8 @@ private fun LogActionRow(title: String, detail: String, onClick: () -> Unit) {
                 .border(1.dp, GlanceColors.azure.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
-        Text(detail, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

@@ -51,7 +51,7 @@ Android 外接摄像头 HAL/provider 属 OEM 可选能力；若没有外部 came
 
 独立 **设置** 路由（主页右上角 / 监视底栏可进）。  
 三项：上次连接 / 无线连接 / 有线连接（`StartupPreference`）。  
-偏好写入 DataStore；冷启动按偏好自动尝试无线（有线仍需 USB／授权）。
+偏好写入 DataStore；打开应用不自动连接，须用户点首页连接按钮。
 
 ### F6 · 相机相册
 
