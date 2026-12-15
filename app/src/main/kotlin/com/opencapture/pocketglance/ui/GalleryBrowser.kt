@@ -137,6 +137,11 @@ internal fun GalleryScreen(
     fun clearSelection() { selecting = false; selection = emptySet() }
     fun toggle(id: String) { selection = if (id in selection) selection - id else selection + id }
     val initial = visible.indexOfFirst { it.id == previewId }
+    // 预览项被删／筛选掉后关掉全屏翻页，避免 Pager 持有越界页码。
+    LaunchedEffect(previewId, visible) {
+        val id = previewId ?: return@LaunchedEffect
+        if (visible.none { it.id == id }) previewId = null
+    }
     BackHandler(enabled = selecting && initial < 0) { clearSelection() }
 
     Box(Modifier.fillMaxSize().background(GlanceColors.canvas), contentAlignment = Alignment.TopCenter) {

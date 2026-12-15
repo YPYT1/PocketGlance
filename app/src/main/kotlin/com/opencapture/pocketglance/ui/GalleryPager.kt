@@ -66,10 +66,17 @@ internal fun GalleryPager(
     thumbnailCache: GalleryThumbnails,
     onClose: () -> Unit,
 ) {
-    val pager = rememberPagerState(initialPage = initialPage) { items.size }
-    val thumbnails = rememberLazyListState(initialFirstVisibleItemIndex = (initialPage - 2).coerceAtLeast(0))
-    val scope = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
+    // 列表变空（删光／筛选变化）时立刻退出，避免 Pager 用越界 index 取 key。
+    if (items.isEmpty()) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
+
+    val safeInitial = initialPage.coerceIn(0, items.lastIndex)
+    val pager = rememberPagerState(initialPage = safeInitial) { items.size }
+    val thumbnails = rememberLazyListState(initialFirstVisibleItemIndex = (safeInitial - 2).coerceAtLeast(0))
+    val scope = rememberCoroutineScope()
     val dismissProgress = remember { Animatable(0f) }
     var dismissing by remember { mutableStateOf(false) }
     val dismiss: () -> Unit = {
@@ -85,21 +92,35 @@ internal fun GalleryPager(
     var videoInteractTick by remember { mutableIntStateOf(0) }
     var imageZoom by remember { mutableFloatStateOf(1f) }
     var dragOffset by remember { mutableStateOf(0f) }
-    val currentItem = items.getOrNull(pager.settledPage)
+    val pageCount = items.size
+    val settledPage = pager.settledPage.coerceIn(0, items.lastIndex)
+    val currentItem = items.getOrNull(settledPage)
     val viewingVideo = currentItem?.kind == MediaKind.Video
 
-    LaunchedEffect(pager.settledPage) {
-        imageZoom = 1f
-        val selected = pager.settledPage
-        if (thumbnails.layoutInfo.visibleItemsInfo.none { it.index == selected }) {
-            thumbnails.scrollToItem((selected - 2).coerceAtLeast(0))
+    // 删除／刷新导致 pageCount 变小后，把 currentPage 钳回合法范围。
+    LaunchedEffect(pageCount) {
+        if (pageCount == 0) {
+            close()
+            return@LaunchedEffect
+        }
+        val last = pageCount - 1
+        if (pager.currentPage > last) {
+            pager.scrollToPage(last)
         }
     }
-    LaunchedEffect(pager.settledPage, items.size, canLoadMore) {
-        if (canLoadMore && pager.settledPage >= items.lastIndex - 2) onLoadMore()
+    LaunchedEffect(settledPage, pageCount) {
+        imageZoom = 1f
+        if (pageCount == 0) return@LaunchedEffect
+        if (thumbnails.layoutInfo.visibleItemsInfo.none { it.index == settledPage }) {
+            thumbnails.scrollToItem((settledPage - 2).coerceAtLeast(0))
+        }
+    }
+    LaunchedEffect(settledPage, pageCount, canLoadMore) {
+        if (pageCount == 0) return@LaunchedEffect
+        if (canLoadMore && settledPage >= pageCount - 3) onLoadMore()
     }
     // 视频：3 秒无点击后自动收起底部缩略图；照片点出后保持显示。
-    LaunchedEffect(showThumbnails, viewingVideo, pager.settledPage, videoInteractTick) {
+    LaunchedEffect(showThumbnails, viewingVideo, settledPage, videoInteractTick) {
         if (!showThumbnails || !viewingVideo) return@LaunchedEffect
         delay(VIDEO_THUMBNAIL_IDLE_MS)
         showThumbnails = false
@@ -142,12 +163,13 @@ internal fun GalleryPager(
             }) {
             HorizontalPager(
                 state = pager,
-                key = { items[it].id },
+                // 列表缩短瞬间 Compose 仍可能询问旧页 key；禁止直接 items[it]。
+                key = { index -> items.getOrNull(index)?.id ?: "missing-$index" },
                 userScrollEnabled = imageZoom <= 1.01f,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { index ->
                 items.getOrNull(index)?.let { item ->
-                    if (item.kind == MediaKind.Video && index == pager.settledPage && !pager.isScrollInProgress) {
+                    if (item.kind == MediaKind.Video && index == settledPage && !pager.isScrollInProgress) {
                         CameraVideo(
                             item = item,
                             modifier = Modifier.fillMaxSize(),
@@ -159,7 +181,7 @@ internal fun GalleryPager(
                             Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dismiss() } },
                             contentAlignment = Alignment.Center,
                         ) {
-                            val image by rememberGalleryImage(item, thumbnail = item.kind == MediaKind.Video || index != pager.settledPage, thumbnailCache)
+                            val image by rememberGalleryImage(item, thumbnail = item.kind == MediaKind.Video || index != settledPage, thumbnailCache)
                             val picture = image.bitmap
                             if (picture != null) {
                                 val aspect = picture.width.toFloat() / picture.height
@@ -173,7 +195,7 @@ internal fun GalleryPager(
                                         showThumbnails = true
                                     },
                                     onZoomChanged = { zoom ->
-                                        if (index == pager.settledPage) imageZoom = zoom
+                                        if (index == settledPage) imageZoom = zoom
                                     },
                                 )
                             } else if (image.finished) Text("无法预览", color = Color.White)
@@ -192,12 +214,12 @@ internal fun GalleryPager(
                 ) {
                     itemsIndexed(items, key = { _, item -> item.id }) { index, item ->
                         val thumbnail by rememberGalleryImage(item, thumbnail = true, thumbnailCache)
-                        val active = index == pager.currentPage
+                        val active = index == pager.currentPage.coerceIn(0, items.lastIndex)
                         Box(Modifier.size(width = if (active) 64.dp else 48.dp, height = 48.dp)
                             .semantics { selected = active }
                             .clickable {
                                 scope.launch { pager.scrollToPage(index) }
-                                if (items.getOrNull(index)?.kind == MediaKind.Video) noteVideoInteract()
+                                if (item.kind == MediaKind.Video) noteVideoInteract()
                                 else showThumbnails = true
                             }, contentAlignment = Alignment.Center) {
                             thumbnail.bitmap?.let { Image(it, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
