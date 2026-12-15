@@ -1,6 +1,7 @@
 package com.opencapture.pocketglance
 
 import android.app.Application
+import android.content.Intent
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbDevice
 import android.net.Uri
@@ -145,7 +146,14 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
                 if (existing.any { it.id == uri.toString() }) continue
                 try {
                     accepted += withContext(Dispatchers.IO) {
-                        val resolver = getApplication<Application>().contentResolver
+                        val app = getApplication<Application>()
+                        val resolver = app.contentResolver
+                        runCatching {
+                            resolver.takePersistableUriPermission(
+                                uri,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        }
                         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                             if (it.moveToFirst()) it.getString(0) else null
                         } ?: uri.lastPathSegment.orEmpty()
@@ -166,6 +174,10 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
                 })
         }
     }
+
+    /** 冷启动读 DataStore 偏好，决定优先尝试的连接方式。 */
+    suspend fun resolveStartupConnectionMode(): ConnectionMode =
+        prefs.resolveStartupMode(prefs.startupPreference.first(), prefs.lastMode.first())
 
     private var transport: ConnectionTransport? = null
     internal val gallery = GlanceGallery(viewModelScope) { (transport as? WirelessSoftApTransport)?.galleryService() }
@@ -240,12 +252,13 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             transitionMutex.withLock {
                 val current = transport
+                // 仅 Live 短路补 Surface。Connecting（含暖重连等待）允许用户再点「无线」强制重开，
+                // 避免卡在「N 秒后自动重试」时点按钮无反应。
                 if (current != null &&
                     current.mode == mode &&
                     seedDevice == null &&
                     seedAccessory == null &&
-                    (_connection.value.phase == ConnectionPhase.Live ||
-                        _connection.value.phase == ConnectionPhase.Connecting)
+                    _connection.value.phase == ConnectionPhase.Live
                 ) {
                     liveSurface()?.let(current::attachSurface)
                     return@withLock
@@ -292,8 +305,11 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
                             combine(next.state, next.focus) { connection, focus -> connection.copy(focus = focus) }
                                 .collect { state ->
                                     _connection.value = state
-                                    if ((state.phase == ConnectionPhase.Failed && !next.hasRetryTarget) ||
-                                        state.pocketState == PocketState.TakenOver) {
+                                    val stopKeepalive =
+                                        state.pocketState == PocketState.TakenOver ||
+                                            (state.phase == ConnectionPhase.Failed &&
+                                                (!next.hasRetryTarget || next.warmRetriesExhausted || state.canManualRetry))
+                                    if (stopKeepalive) {
                                         LiveKeepaliveService.stop(getApplication())
                                     }
                                 }
@@ -347,10 +363,23 @@ class GlanceModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryRecovery() {
-        if (_connection.value.pocketState == PocketState.TakenOver) {
+        val wireless = transport as? WirelessSoftApTransport ?: return
+        val state = _connection.value
+        if (state.canManualRetry ||
+            state.phase == ConnectionPhase.Failed ||
+            state.pocketState == PocketState.NeedsRetry ||
+            state.pocketState == PocketState.TakenOver
+        ) {
             if (runCatching { LiveKeepaliveService.start(getApplication()) }.isFailure) return
+            if (state.phase == ConnectionPhase.Failed ||
+                state.pocketState == PocketState.NeedsRetry ||
+                state.canManualRetry
+            ) {
+                wireless.manualReconnect()
+                return
+            }
         }
-        (transport as? WirelessSoftApTransport)?.retryRecovery()
+        wireless.retryRecovery()
     }
 
     fun focus(gesture: FocusGesture, x: Float, y: Float) {

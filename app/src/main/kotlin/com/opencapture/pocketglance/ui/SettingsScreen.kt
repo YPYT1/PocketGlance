@@ -136,7 +136,7 @@ fun SettingsContent(
         ) {
             Text("默认连接方式", style = MaterialTheme.typography.titleLarge)
             Text(
-                "下次打开应用时，优先尝试哪一种连接",
+                "下次打开应用时自动尝试该方式（有线需再插 USB／授权；可随时在首页改连）",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -230,7 +230,7 @@ private fun AboutAndUpdateSection() {
                 busy = true
                 note = null
                 scope.launch {
-                    when (val result = AppUpdate.check()) {
+                    when (val result = AppUpdate.check(context)) {
                         is AppUpdate.CheckResult.UpToDate -> {
                             note = "已是最新：${result.current}"
                             busy = false
@@ -241,19 +241,20 @@ private fun AboutAndUpdateSection() {
                         }
                         is AppUpdate.CheckResult.Available -> {
                             note = "发现 ${result.release.tag}，正在下载…"
-                            runCatching {
+                            try {
                                 if (!AppUpdate.canRequestInstall(context)) {
                                     note = "请先允许「安装未知应用」，然后再点检查更新"
                                     AppUpdate.openUnknownSourcesSettings(context)
-                                    return@launch
+                                } else {
+                                    val apk = AppUpdate.downloadApk(context, result.release)
+                                    note = "已下载 ${result.release.tag}，正在打开安装…"
+                                    AppUpdate.installApk(context, apk)
                                 }
-                                val apk = AppUpdate.downloadApk(context, result.release)
-                                note = "已下载 ${result.release.tag}，正在打开安装…"
-                                AppUpdate.installApk(context, apk)
-                            }.onFailure {
-                                note = it.message ?: "下载或安装失败"
+                            } catch (error: Exception) {
+                                note = error.message ?: "下载或安装失败"
+                            } finally {
+                                busy = false
                             }
-                            busy = false
                         }
                     }
                 }

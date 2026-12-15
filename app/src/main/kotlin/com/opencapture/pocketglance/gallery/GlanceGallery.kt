@@ -192,13 +192,14 @@ internal class GlanceGallery(private val scope: CoroutineScope, private val sour
                 } catch (_: Exception) {
                     null
                 }
-                if (submission == null || !active.service.isCurrent(submission)) {
+                if (submission == null) {
                     failed++
                     continue
                 }
-                // 与 Pocket 产品一致：发令后等 400ms，再从本地列表拿掉。
+                // 发令成功即乐观移除。目录若在 400ms 内已摘掉该条目，isCurrent 会变 false，
+                // 不能当成删除失败（否则列表残留、文案误报「删除失败」）。
                 delay(400)
-                if (activeBrowse !== active || !active.service.isCurrent(submission)) {
+                if (activeBrowse !== active) {
                     failed++
                     continue
                 }

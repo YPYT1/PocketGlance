@@ -257,7 +257,10 @@ private fun StatusPanel(
                     Text("有线模式只显示 UVC 画面。对焦、参数控制和相册请改用无线连接。", style = MaterialTheme.typography.bodySmall)
                 }
                 if (connection.mode == ConnectionMode.Wireless &&
-                    (connection.pocketState == PocketState.NeedsRetry || connection.pocketState == PocketState.TakenOver)) {
+                    (connection.canManualRetry ||
+                        connection.pocketState == PocketState.NeedsRetry ||
+                        connection.pocketState == PocketState.TakenOver)
+                ) {
                     TextButton(onClick = onRetryRecovery) { Text("重试连接") }
                 }
             }
@@ -265,6 +268,11 @@ private fun StatusPanel(
                 Text(connection.message, style = MaterialTheme.typography.bodyLarge, color = GlanceColors.coral)
                 if (connection.mode == ConnectionMode.Wired) {
                     TextButton(onClick = onConnectWired) { Text("重试 UVC 连接") }
+                }
+                if (connection.mode == ConnectionMode.Wireless &&
+                    (connection.canManualRetry || connection.pocketState == PocketState.NeedsRetry)
+                ) {
+                    TextButton(onClick = onRetryRecovery) { Text("重试连接") }
                 }
                 TextButton(onClick = onDisconnect) {
                     Text("返回")

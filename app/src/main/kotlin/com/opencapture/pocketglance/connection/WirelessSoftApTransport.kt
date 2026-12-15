@@ -67,6 +67,8 @@ class WirelessSoftApTransport(
     private var monitorForeground = true
     private var cameraTarget = preferredCameraId
     val hasRetryTarget: Boolean get() = cameraTarget != null
+    /** 暖重连次数已用尽，应停保活并交给用户点重试。 */
+    val warmRetriesExhausted: Boolean get() = warmRetryAttempt >= MAX_WARM_RETRIES && hasRetryTarget
 
     override suspend fun connect() {
         if (!SwiftCoreBootstrap.isAvailable) {
@@ -429,11 +431,37 @@ class WirelessSoftApTransport(
         }
     }
 
+    /** 用户点「重试连接」：取消排队中的暖重连，重置次数后立刻再连。 */
+    fun manualReconnect() {
+        val warmId = cameraTarget ?: preferredCameraId ?: return
+        warmRetryJob?.cancel()
+        warmRetryJob = null
+        warmRetryAttempt = 0
+        scope.launch {
+            _state.value =
+                _state.value.copy(
+                    phase = ConnectionPhase.Connecting,
+                    message = "正在重新连接…",
+                    pocketState = PocketState.Discovering,
+                    canManualRetry = false,
+                )
+            awaitDisconnectQuietPeriod()
+            beginSession(warmId, resetWarmRetries = true)
+        }
+    }
+
     private fun scheduleWarmRetry(warmId: String) {
         if (warmRetryJob?.isActive == true) return
         // 最多 3 次，避免失败后叠太勤拖慢「给人点重试」的时机。
-        if (warmRetryAttempt >= 3) {
+        if (warmRetryAttempt >= MAX_WARM_RETRIES) {
             Log.i(TAG, "warm reconnect exhausted after $warmRetryAttempt tries — wait for operator")
+            _state.value =
+                _state.value.copy(
+                    phase = ConnectionPhase.Failed,
+                    message = "自动重连已用尽。请确认已退出官方 Mimo，然后点「重试连接」。",
+                    pocketState = PocketState.NeedsRetry,
+                    canManualRetry = true,
+                )
             return
         }
         warmRetryAttempt += 1
@@ -447,14 +475,15 @@ class WirelessSoftApTransport(
             }
         // 退避与断开静默取较大值，避免 GATT 失败后 0.5s 内再撞窗。
         val waitMs = maxOf(backoffMs, quietLeft)
-        Log.i(TAG, "warm reconnect retry $warmRetryAttempt in ${waitMs}ms (quietLeft=${quietLeft}ms)")
+        Log.i(TAG, "warm reconnect retry $warmRetryAttempt/$MAX_WARM_RETRIES in ${waitMs}ms (quietLeft=${quietLeft}ms)")
         warmRetryJob =
             scope.launch {
                 _state.value =
                     _state.value.copy(
                         phase = ConnectionPhase.Connecting,
-                        message = "连接未完成，${(waitMs + 999) / 1000} 秒后自动重试…",
+                        message = "连接未完成，${(waitMs + 999) / 1000} 秒后自动重试（$warmRetryAttempt/$MAX_WARM_RETRIES）…",
                         pocketState = PocketState.Discovering,
+                        canManualRetry = false,
                     )
                 delay(waitMs)
                 awaitDisconnectQuietPeriod()
@@ -525,10 +554,17 @@ class WirelessSoftApTransport(
                 DjiPhase.OPENING_DATALINK -> ConnectionPhase.Connecting to "正在打开直播通道…"
                 DjiPhase.FAILED ->
                     ConnectionPhase.Failed to
-                        if (cameraTarget != null) {
-                            "连接未完成，即将自动重试…"
-                        } else {
-                            "连接失败。请确认已退出官方 Mimo，并靠近相机后重试。"
+                        when {
+                            warmRetryAttempt >= MAX_WARM_RETRIES && cameraTarget != null ->
+                                "自动重连已用尽。请确认已退出官方 Mimo，然后点「重试连接」。"
+                            cameraTarget != null && warmRetryJob?.isActive == true ->
+                                _state.value.message.ifBlank {
+                                    "连接未完成，即将自动重试（$warmRetryAttempt/$MAX_WARM_RETRIES）…"
+                                }
+                            cameraTarget != null ->
+                                "连接未完成，即将自动重试（$warmRetryAttempt/$MAX_WARM_RETRIES）…"
+                            else ->
+                                "连接失败。请确认已退出官方 Mimo，并靠近相机后重试。"
                         }
                 DjiPhase.LIVE -> ConnectionPhase.Live to when (recovery) {
                     is SessionRecoveryUi.Retrying -> "正在恢复连接（${recovery.attempt}/${recovery.maxAttempts}）…"
@@ -537,6 +573,12 @@ class WirelessSoftApTransport(
                     is SessionRecoveryUi.WaitingForOperator -> "暂未恢复，稍后会自动重连。"
                     SessionRecoveryUi.Idle -> "无线已连接"
                 }
+            }
+        val pocket =
+            when {
+                phase == DjiPhase.FAILED && warmRetryAttempt >= MAX_WARM_RETRIES && cameraTarget != null ->
+                    PocketState.NeedsRetry
+                else -> pocketStateFor(phase, pictureReady, recovery)
             }
         return ConnectionState(
             mode = mode,
@@ -551,7 +593,11 @@ class WirelessSoftApTransport(
             pictureReady = pictureReady,
             foundCameras = rows,
             chrome = MonitorChromeLabels.from(status),
-            pocketState = pocketStateFor(phase, pictureReady, recovery),
+            pocketState = pocket,
+            canManualRetry =
+                (phase == DjiPhase.FAILED && warmRetryAttempt >= MAX_WARM_RETRIES && cameraTarget != null) ||
+                    recovery.requiresOperator() ||
+                    recovery is SessionRecoveryUi.TakenOver,
         )
     }
 
@@ -572,6 +618,7 @@ class WirelessSoftApTransport(
         /** 断开/GATT 失败后静默，避免立刻重连撞 BLE 释放窗。 */
         private const val DISCONNECT_QUIET_MS = 2_000L
         private const val WARM_RETRY_BASE_MS = 2_000L
+        private const val MAX_WARM_RETRIES = 3
 
         /**
          * GlanceModel 每次点「无线」都会 new 一个 Transport；静默期必须跨实例，

@@ -89,16 +89,15 @@ API&lt;31 还可能需要系统「定位服务」开着，否则 BLE 扫不到�
 
 ---
 
-## G9 · 相册是假数据
+## G9 · 相册走相机媒体服务
 
-改相册 UI 时别假设能拉到相机文件。真媒体需新接线（OpenCine media 服务等），并更新 docs/08。
+无线 Live 后相册经 SoftAP `DjiAndroidMediaService` 分页拉取；删除发令后乐观从列表移除（勿再以 `isCurrent` 变 false 当失败）。有线模式无相册。
 
 ---
 
-## G10 · 「启动默认」未自动执行
+## G10 · 冷启动会按偏好自动连无线
 
-`GlancePrefs.resolveStartupMode` 存在，Home 可改偏好，但 **MainActivity 冷启动不会自动 connect**。  
-若实现自动连接：复用该函数 + 与权限/蓝牙门控相同路径，并写测试/更新功能文档。
+`MainActivity` 冷启动调用 `resolveStartupConnectionMode()`；无线走与手动相同的权限／蓝牙／通知门控。有线不盲连（需 USB／CAMERA）。设置文案须与此一致。
 
 ---
 

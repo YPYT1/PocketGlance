@@ -187,8 +187,20 @@ private fun GlanceRoot(
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     var rotationOverride by rememberSaveable { mutableStateOf<PictureRotation?>(null) }
+    var locationHint by remember { mutableStateOf<String?>(null) }
+    var startupConnectAttempted by rememberSaveable { mutableStateOf(false) }
     val automaticRotation = MonitorLayout.autoPictureRotation(connection.cameraVertical, connection.cameraPoseRotation)
     val pictureRotation = rotationOverride ?: automaticRotation
+    fun cyclePictureRotation() {
+        rotationOverride =
+            when (rotationOverride) {
+                null -> PictureRotation.Upright
+                PictureRotation.Upright -> PictureRotation.Right
+                PictureRotation.Right -> PictureRotation.UpsideDown
+                PictureRotation.UpsideDown -> PictureRotation.Left
+                PictureRotation.Left -> null
+            }
+    }
     val picturePortrait = MonitorLayout.isPortraitPicture(
         connection.pictureWidth.toFloat() / connection.pictureHeight.coerceAtLeast(1), pictureRotation,
     )
@@ -253,6 +265,17 @@ private fun GlanceRoot(
         )
 
     var pendingWireless by remember { mutableStateOf(false) }
+    var pendingNotifications by remember { mutableStateOf(false) }
+
+    fun bluetoothOn(): Boolean {
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+        return adapter?.isEnabled == true
+    }
+
+    fun notificationsGranted(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
 
     val enableBluetooth =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -260,16 +283,27 @@ private fun GlanceRoot(
                 model.connect(ConnectionMode.Wireless)
             }
         }
-
-    fun bluetoothOn(): Boolean {
-        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-        return adapter?.isEnabled == true
-    }
+    val requestNotifications =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+            pendingNotifications = false
+            // 无论是否授权都继续连；通知栏保活在拒绝时仍可前台服务，只是少系统提示。
+            if (discovery.granted && bluetoothOn()) {
+                model.connect(ConnectionMode.Wireless)
+            }
+        }
 
     fun startWireless() {
+        locationHint = null
         if (!discovery.granted) {
             pendingWireless = true
             discovery.request()
+            return
+        }
+        if (DiscoveryPermissions.discoveryNeedsLocationServices() &&
+            !DiscoveryPermissions.locationServicesOn(context)
+        ) {
+            locationHint = "Android 12 以下扫描蓝牙需要打开系统「定位服务」（不必开 GPS 导航）。"
+            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
             return
         }
         if (!bluetoothOn()) {
@@ -280,19 +314,29 @@ private fun GlanceRoot(
             }
             return
         }
+        if (!notificationsGranted()) {
+            pendingNotifications = true
+            requestNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
         model.connect(ConnectionMode.Wireless)
     }
 
     LaunchedEffect(discovery.granted, pendingWireless) {
         if (discovery.granted && pendingWireless) {
             pendingWireless = false
-            if (bluetoothOn()) {
-                model.connect(ConnectionMode.Wireless)
-            } else {
-                runCatching {
-                    enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
-                }
-            }
+            startWireless()
+        }
+    }
+
+    // 冷启动按设置偏好自动发起一次连接（有线仍需用户确认 USB／权限，这里只触发无线）。
+    LaunchedEffect(Unit) {
+        if (startupConnectAttempted) return@LaunchedEffect
+        startupConnectAttempted = true
+        delay(400)
+        when (model.resolveStartupConnectionMode()) {
+            ConnectionMode.Wireless -> startWireless()
+            ConnectionMode.Wired -> Unit // 有线依赖 USB 意图，冷启动不盲连
         }
     }
 
@@ -365,8 +409,17 @@ private fun GlanceRoot(
         if (connection.phase == ConnectionPhase.Idle || connection.phase == ConnectionPhase.Failed) {
             rotationOverride = null
         }
-        if (connection.phase == ConnectionPhase.Idle && (route == Routes.Monitor || route == Routes.Gallery)) {
+        // Idle，或自动重连用尽后的 Failed：离开监视／相册，避免停在死会话上。
+        // 短暂 Failed（即将暖重连）不要踢回首页。
+        val leaveSession =
+            connection.phase == ConnectionPhase.Idle ||
+                (connection.phase == ConnectionPhase.Failed && connection.canManualRetry)
+        if (leaveSession && (route == Routes.Monitor || route == Routes.Gallery)) {
             showLutPicker = false
+            if (route == Routes.Gallery && !leavingGallery) {
+                leavingGallery = true
+                model.leaveGallery { leavingGallery = false }
+            }
             nav.popBackStack(Routes.Home, inclusive = false)
         }
     }
@@ -378,10 +431,13 @@ private fun GlanceRoot(
 
     val permissionHint =
         when {
+            locationHint != null -> locationHint
             !discovery.granted && pendingWireless ->
                 "无线连接需要「附近的设备」权限，用于扫描 Pocket。"
             !discovery.granted ->
                 "尚未授予附近设备权限。点无线连接时会弹出申请。"
+            pendingNotifications ->
+                "授权通知后可在通知栏保持／断开无线会话（可拒绝，不影响连接）。"
             else -> null
         }
 
@@ -469,6 +525,8 @@ private fun GlanceRoot(
                 MonitorScreen(
                     connection = connection,
                     startingFeed = startingFeed,
+                    rotationOverride = rotationOverride,
+                    onCycleRotation = ::cyclePictureRotation,
                     onUnlockFocus = { model.focus(FocusGesture.Unlock, 0f, 0f) },
                     onStopTracking = { model.focus(FocusGesture.StopTracking, 0f, 0f) },
                     activeLut = activeLut?.name,

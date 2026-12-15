@@ -91,4 +91,6 @@ data class ConnectionState(
     // Latest stream dimensions prepare GPU buffers; pictureWidth/Height follow presented frames.
     val sourceWidth: Int = pictureWidth,
     val sourceHeight: Int = pictureHeight,
+    /** 失败后仍有暖目标，界面应显示「重试连接」而不是只写「即将自动重试」。 */
+    val canManualRetry: Boolean = false,
 )

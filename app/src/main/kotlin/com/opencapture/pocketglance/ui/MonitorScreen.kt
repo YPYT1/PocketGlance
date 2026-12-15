@@ -2,6 +2,7 @@ package com.opencapture.pocketglance.ui
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +28,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,11 +49,15 @@ import com.opencapture.pocketglance.connection.ConnectionPhase
 import com.opencapture.pocketglance.connection.ConnectionState
 import com.opencapture.pocketglance.connection.PocketState
 import com.opencapture.pocketglance.connection.MonitorFocusLock
+import com.opencapture.pocketglance.monitor.PictureRotation
+import kotlinx.coroutines.delay
 
 @Composable
 fun MonitorScreen(
     connection: ConnectionState,
     startingFeed: Boolean,
+    rotationOverride: PictureRotation?,
+    onCycleRotation: () -> Unit,
     onUnlockFocus: () -> Unit,
     onStopTracking: () -> Unit,
     activeLut: String?,
@@ -63,6 +73,24 @@ fun MonitorScreen(
     val configuration = LocalConfiguration.current
     val portrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
     val phone = configuration.smallestScreenWidthDp < 600
+    // 横屏：默认收起 HUD，轻点画面切换显示；竖屏始终显示控件。
+    var chromeVisible by remember(portrait) { mutableStateOf(portrait) }
+    LaunchedEffect(portrait) {
+        if (portrait) chromeVisible = true
+    }
+    LaunchedEffect(chromeVisible, portrait, connection.phase) {
+        if (portrait || !chromeVisible || connection.phase != ConnectionPhase.Live) return@LaunchedEffect
+        delay(4_000)
+        chromeVisible = false
+    }
+    val rotationLabel =
+        when (rotationOverride) {
+            null -> "自动"
+            PictureRotation.Upright -> "正向"
+            PictureRotation.Right -> "右转"
+            PictureRotation.Left -> "左转"
+            PictureRotation.UpsideDown -> "倒置"
+        }
 
     // 机身录制规格（4K 等）≠ SoftAP 直播分辨率；旁注实际出图尺寸，避免误以为监视是 4K。
     val liveResChip =
@@ -95,7 +123,16 @@ fun MonitorScreen(
         connection.phase == ConnectionPhase.Live &&
             (startingFeed || !connection.pictureReady)
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .pointerInput(portrait, chromeVisible) {
+                    detectTapGestures {
+                        if (!portrait) chromeVisible = !chromeVisible
+                    }
+                },
+    ) {
         if (coverFeed) {
             Box(
                 Modifier
@@ -113,13 +150,18 @@ fun MonitorScreen(
 
         Box(modifier = Modifier.fillMaxSize().displayCutoutPadding()) {
         if (connection.pocketState == PocketState.Recovering || connection.pocketState == PocketState.NeedsRetry ||
-            connection.pocketState == PocketState.TakenOver) {
+            connection.pocketState == PocketState.TakenOver ||
+            (connection.phase == ConnectionPhase.Failed && connection.canManualRetry)
+        ) {
             Column(
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.7f)).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(connection.message, color = Color.White)
-                if (connection.pocketState == PocketState.NeedsRetry || connection.pocketState == PocketState.TakenOver) {
+                if (connection.canManualRetry ||
+                    connection.pocketState == PocketState.NeedsRetry ||
+                    connection.pocketState == PocketState.TakenOver
+                ) {
                     TextButton(onClick = onRetryRecovery) { Text("重试连接", color = GlanceColors.pear) }
                 }
             }
@@ -131,7 +173,7 @@ fun MonitorScreen(
             )
         }
 
-        Column(
+        if (chromeVisible) Column(
             modifier =
                 Modifier
                     .align(Alignment.TopCenter)
@@ -159,6 +201,13 @@ fun MonitorScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                TextButton(
+                    onClick = onCycleRotation,
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    modifier = Modifier.height(28.dp),
+                ) {
+                    Text(rotationLabel, color = GlanceColors.pear, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                }
                 when {
                     phone && portrait -> {
                         Column(
@@ -260,7 +309,7 @@ fun MonitorScreen(
             )
         }
 
-        Row(
+        if (chromeVisible) Row(
             modifier =
                 Modifier
                     .align(Alignment.BottomCenter)

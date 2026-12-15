@@ -2,6 +2,8 @@ package com.opencapture.pocketglance.update
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -12,6 +14,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
 
 /** GitHub Releases 在线更新：查 latest → 下 APK → 调起系统安装。 */
@@ -35,9 +39,14 @@ object AppUpdate {
         data class Failed(val message: String) : CheckResult()
     }
 
-    suspend fun check(): CheckResult =
+    suspend fun check(context: Context? = null): CheckResult =
         withContext(Dispatchers.IO) {
             runCatching {
+                if (context != null && !hasValidatedInternet(context)) {
+                    return@runCatching CheckResult.Failed(
+                        "当前网络无法访问互联网（若已连相机 SoftAP，请先断开无线监视或切回手机网络后再检查更新）。",
+                    )
+                }
                 val connection = (URL(RELEASES_LATEST).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 8_000
                     readTimeout = 12_000
@@ -87,8 +96,25 @@ object AppUpdate {
                 } finally {
                     connection.disconnect()
                 }
-            }.getOrElse { CheckResult.Failed(it.message ?: "检查更新失败") }
+            }.getOrElse { error ->
+                val hint =
+                    when (error) {
+                        is UnknownHostException, is SocketTimeoutException ->
+                            "无法连接 GitHub。若正连着相机热点（无互联网），请先断开监视或改用手机网络。"
+                        else -> error.message ?: "检查更新失败"
+                    }
+                CheckResult.Failed(hint)
+            }
         }
+
+    /** SoftAP 等无网热点：有链路但无 VALIDATED internet。 */
+    fun hasValidatedInternet(context: Context): Boolean {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
 
     suspend fun downloadApk(context: Context, release: Release): File =
         withContext(Dispatchers.IO) {
